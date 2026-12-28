@@ -7,6 +7,11 @@ GOMODS := ./...
 
 include mk/lint.mk
 
+# rebuild coverage.out when any Go source changes
+GO_SRCS := $(shell find . -name '*.go' -not -path './tools-bin/*')
+
+include mk/cover.mk
+
 TEST_ARGS ?= -race
 
 .PHONY: all
@@ -20,6 +25,7 @@ test:
 .PHONY: help
 help:
 	@echo "Available targets:"
-	@echo "  * test:  run unit tests"
-	@echo "  * lint:  lint sources using .golangci.yml"
-	@echo "  * help:  print this menu"
+	@echo "  * test:        run unit tests"
+	@echo "  * coverage:    run unit tests and check coverage against .testcoverage.yml"
+	@echo "  * lint:        lint sources using .golangci.yml"
+	@echo "  * help:        print this menu"

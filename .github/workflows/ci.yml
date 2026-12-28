@@ -16,3 +16,10 @@ concurrency:
 jobs:
   test:
     uses: veraison/ci/.github/workflows/go-test.yml@main
+  cover:
+    uses: veraison/ci/.github/workflows/go-cover.yml@main
+    with:
+      go-version: '1.27' # go-test-coverage requires go 1.27
+      cover-command: 'make coverage'
+      check-tests: false # the test job already checks this
+      check-coverage: false # done by make coverage

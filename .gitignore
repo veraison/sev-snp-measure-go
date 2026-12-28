@@ -4,3 +4,6 @@ sev-snp-measure
 # tools-bin directory is created automatically when running make. It contains
 # pre-built tools needed for the make process (such as golangci-lint)
 tools-bin/
+
+# coverage outputs
+coverage.out
