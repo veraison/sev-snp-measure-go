@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/virtee/sev-snp-measure-go/cpuid"
 	"github.com/virtee/sev-snp-measure-go/ovmf"
 	"github.com/virtee/sev-snp-measure-go/vmmtypes"
 )
@@ -30,27 +31,46 @@ func TestLaunchDigestCPUSignatureHandling(t *testing.T) {
 
 	testCases := map[string]struct {
 		vmmType           vmmtypes.VMMType
-		vcpuType          string
+		cpuSpec           cpuid.CpuSpec
 		expectedErrSubstr string
 	}{
-		"ec2 ignores empty vcpu type": {
-			vmmType:  vmmtypes.EC2,
-			vcpuType: "",
+		"ec2 ignores empty cpu spec": {
+			vmmType: vmmtypes.EC2,
 		},
-		"gce ignores empty vcpu type": {
-			vmmType:  vmmtypes.GCE,
-			vcpuType: "",
+		"gce ignores empty cpu spec": {
+			vmmType: vmmtypes.GCE,
 		},
-		"qemu rejects unknown vcpu type": {
+		"ec2 rejects unknown qemu cpu model": {
+			vmmType:           vmmtypes.EC2,
+			cpuSpec:           cpuid.QemuCpuModel("unknown"),
+			expectedErrSubstr: `unknown QEMU CPU model "unknown"`,
+		},
+		"qemu accepts qemu cpu model": {
+			vmmType: vmmtypes.QEMU,
+			cpuSpec: cpuid.QemuCpuModel("EPYC-Turin"),
+		},
+		"qemu accepts cpu signature": {
+			vmmType: vmmtypes.QEMU,
+			cpuSpec: cpuid.CpuSignature(0xb00f00),
+		},
+		"qemu accepts cpu family, model and stepping": {
+			vmmType: vmmtypes.QEMU,
+			cpuSpec: cpuid.CpuFMS(26, 0, 0),
+		},
+		"qemu rejects empty cpu spec": {
 			vmmType:           vmmtypes.QEMU,
-			vcpuType:          "",
-			expectedErrSubstr: `failed to find VCPU signature for vcpu_type ""`,
+			expectedErrSubstr: "specify one of CPU signature",
+		},
+		"qemu rejects unknown qemu cpu model": {
+			vmmType:           vmmtypes.QEMU,
+			cpuSpec:           cpuid.QemuCpuModel(""),
+			expectedErrSubstr: `unknown QEMU CPU model ""`,
 		},
 	}
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			_, err := LaunchDigestFromMetadataWrapper(wrapper, 0x1, 2, tc.vmmType, tc.vcpuType, nil, nil, "")
+			_, err := LaunchDigestFromMetadataWrapper(wrapper, 0x1, 2, tc.vmmType, tc.cpuSpec, nil, nil, "")
 			if tc.expectedErrSubstr == "" {
 				require.NoError(t, err)
 			} else {
@@ -66,7 +86,7 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 		ovmfPath      string
 		ovmfHash      string
 		vcpuCount     int
-		vcpuType      string
+		cpuSpec       cpuid.CpuSpec
 		kernel        []byte
 		initrd        []byte
 		cmdline       string
@@ -98,7 +118,7 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 			ovmfPath:      "testdata/ovmf_AmdSev_suffix.bin",
 			ovmfHash:      "086e2e9149ebf45abdc3445fba5b2da8270bdbb04094d7a2c37faaa4b24af3aa16aff8c374c2a55c467a50da6d466b74",
 			vcpuCount:     1,
-			vcpuType:      "EPYC-v4",
+			cpuSpec:       cpuid.QemuCpuModel("EPYC-v4"),
 			kernel:        []byte{},
 			initrd:        []byte{},
 			cmdline:       "console=ttyS0 loglevel=7",
@@ -110,7 +130,7 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 			ovmfPath:      "testdata/ovmf_AmdSev_suffix.bin",
 			ovmfHash:      "086e2e9149ebf45abdc3445fba5b2da8270bdbb04094d7a2c37faaa4b24af3aa16aff8c374c2a55c467a50da6d466b74",
 			vcpuCount:     1,
-			vcpuType:      "EPYC-v4",
+			cpuSpec:       cpuid.QemuCpuModel("EPYC-v4"),
 			kernel:        []byte{},
 			initrd:        []byte{},
 			cmdline:       "console=ttyS0 loglevel=7",
@@ -122,7 +142,7 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 			ovmfPath:      "testdata/ovmf_AmdSev_suffix.bin",
 			ovmfHash:      "086e2e9149ebf45abdc3445fba5b2da8270bdbb04094d7a2c37faaa4b24af3aa16aff8c374c2a55c467a50da6d466b74",
 			vcpuCount:     4,
-			vcpuType:      "EPYC-v4",
+			cpuSpec:       cpuid.QemuCpuModel("EPYC-v4"),
 			kernel:        []byte{},
 			initrd:        []byte{},
 			cmdline:       "",
@@ -161,7 +181,7 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 
 			guestFeatures := tc.guestFeatures
 
-			launchDigest, err := LaunchDigestFromOVMF(ovmfObj, guestFeatures, tc.vcpuCount, hash, tc.vmmType, tc.vcpuType, tc.kernel, tc.initrd, tc.cmdline)
+			launchDigest, err := LaunchDigestFromOVMF(ovmfObj, guestFeatures, tc.vcpuCount, hash, tc.vmmType, tc.cpuSpec, tc.kernel, tc.initrd, tc.cmdline)
 			if tc.wantErr {
 				assert.Error(t, err)
 			} else {
@@ -217,7 +237,7 @@ func TestLaunchDigestFromMetadataWrapper(t *testing.T) {
 			err = json.Unmarshal(data, &apiObject)
 			require.NoError(t, err)
 
-			launchDigest, err := LaunchDigestFromMetadataWrapper(apiObject, 0x1, tc.vcpuCount, tc.vmmType, "", nil, nil, "")
+			launchDigest, err := LaunchDigestFromMetadataWrapper(apiObject, 0x1, tc.vcpuCount, tc.vmmType, cpuid.CpuSpec{}, nil, nil, "")
 			if tc.wantErr {
 				assert.Error(t, err)
 			} else {

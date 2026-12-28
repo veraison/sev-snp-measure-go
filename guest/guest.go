@@ -22,18 +22,18 @@ const PAGE_MASK = 0xfff
 
 // LaunchDigestFromMetadataWrapper calculates a launch digest from a MetadataWrapper object.
 func LaunchDigestFromMetadataWrapper(
-	wrapper ovmf.MetadataWrapper, guestFeatures uint64, vcpuCount int, vmmtype vmmtypes.VMMType, vcpu_type string,
+	wrapper ovmf.MetadataWrapper, guestFeatures uint64, vcpuCount int, vmmtype vmmtypes.VMMType, cpuSpec cpuid.CpuSpec,
 	kernel []byte, initrd []byte, cmdline string,
 ) ([]byte, error) {
 	return launchDigest(
-		wrapper.MetadataItems, wrapper.ResetEIP, guestFeatures, vcpuCount, wrapper.OVMFHash, vmmtype, vcpu_type,
+		wrapper.MetadataItems, wrapper.ResetEIP, guestFeatures, vcpuCount, wrapper.OVMFHash, vmmtype, cpuSpec,
 		kernel, initrd, cmdline, wrapper.SevHashesTableGPA,
 	)
 }
 
 // LaunchDigestFromOVMF calculates a launch digest from an OVMF object and an ovmfHash.
 func LaunchDigestFromOVMF(
-	ovmfObj ovmf.OVMF, guestFeatures uint64, vcpuCount int, ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string,
+	ovmfObj ovmf.OVMF, guestFeatures uint64, vcpuCount int, ovmfHash []byte, vmmtype vmmtypes.VMMType, cpuSpec cpuid.CpuSpec,
 	kernel []byte, initrd []byte, cmdline string,
 ) ([]byte, error) {
 	resetEIP, err := ovmfObj.SevESResetEIP()
@@ -48,7 +48,7 @@ func LaunchDigestFromOVMF(
 	}
 
 	return launchDigest(
-		ovmfObj.MetadataItems(), resetEIP, guestFeatures, vcpuCount, ovmfHash, vmmtype, vcpu_type,
+		ovmfObj.MetadataItems(), resetEIP, guestFeatures, vcpuCount, ovmfHash, vmmtype, cpuSpec,
 		kernel, initrd, cmdline, sevHashesTableGPA,
 	)
 }
@@ -68,7 +68,7 @@ func OVMFHash(ovmfObj ovmf.OVMF) ([]byte, error) {
 // launchDigest calculates the launch digest from metadata and ovmfHash for a SNP guest.
 func launchDigest(
 	metadata []ovmf.MetadataSection, resetEIP uint32, guestFeatures uint64, vcpuCount int,
-	ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string,
+	ovmfHash []byte, vmmtype vmmtypes.VMMType, cpuSpec cpuid.CpuSpec,
 	kernel []byte, initrd []byte, cmdline string, sevHashesTableGPA uint32,
 ) ([]byte, error) {
 	guestCtx := gctx.New(ovmfHash)
@@ -86,21 +86,10 @@ func launchDigest(
 		return nil, fmt.Errorf("updating metadata pages: %w", err)
 	}
 
-	// Allow empty vcpu_type for EC2 and GCE for backwards compatibility.
-	// vcpuSig is ignored in BuildSaveArea.
-	// TODO: once the project has a release pipeline consider a major release to break the API.
-	if vmmtype == vmmtypes.EC2 || vmmtype == vmmtypes.GCE {
-		vcpu_type = "EPYC"
+	vcpuSig, err := vcpuSignature(cpuSpec, vmmtype)
+	if err != nil {
+		return nil, err
 	}
-
-	cpuSig, ok := cpuid.CpuSigs[vcpu_type]
-	if !ok {
-		return nil, fmt.Errorf("failed to find VCPU signature for vcpu_type %q", vcpu_type)
-	}
-	if cpuSig < 0 {
-		return nil, fmt.Errorf("invalid VCPU signature %d for vcpu_type %q", cpuSig, vcpu_type)
-	}
-	vcpuSig := uint64(cpuSig)
 
 	vmsaObj, err := vmsa.New(resetEIP, guestFeatures, vcpuSig, vmmtype)
 	if err != nil {
@@ -118,6 +107,23 @@ func launchDigest(
 		}
 	}
 	return guestCtx.LD(), nil
+}
+
+// vcpuSignature returns the CPUID signature for the VMSA of the guest.
+func vcpuSignature(cpuSpec cpuid.CpuSpec, vmmtype vmmtypes.VMMType) (uint64, error) {
+	// EC2 and GCE ignore the vCPU signature in BuildSaveArea, so it is optional there.
+	if cpuSpec == (cpuid.CpuSpec{}) && (vmmtype == vmmtypes.EC2 || vmmtype == vmmtypes.GCE) {
+		return 0, nil
+	}
+
+	cpuSig, err := cpuid.GetCpuSig(cpuSpec)
+	if err != nil {
+		return 0, fmt.Errorf("getting VCPU signature: %w", err)
+	}
+	if cpuSig < 0 {
+		return 0, fmt.Errorf("invalid VCPU signature %d", cpuSig)
+	}
+	return uint64(cpuSig), nil
 }
 
 func snpUpdateMetadataPages(
