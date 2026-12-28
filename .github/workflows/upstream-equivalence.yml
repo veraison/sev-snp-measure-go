@@ -19,8 +19,6 @@ jobs:
     steps:
     - name: Checkout sev-snp-measure-go
       uses: actions/checkout@c85c95e3d7251135ab7dc9ce3241c5835cc595a9 # v3.5.3
-      with:
-        ref: ${{ github.head_ref }}
 
     - name: Install necessary tools
       run: |
@@ -68,9 +66,13 @@ jobs:
     - name: Checkout sev-snp-measure-go in subdir
       uses: actions/checkout@c85c95e3d7251135ab7dc9ce3241c5835cc595a9 # v3.5.3
       with:
-        repository: virtee/sev-snp-measure-go
-        ref: ${{ github.head_ref || github.ref_name }}
         path: sev-snp-measure-go
+
+    - name: Setup Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: sev-snp-measure-go/go.mod
+        cache-dependency-path: sev-snp-measure-go/go.sum
 
     - name: Run sev-snp-measure
       shell: bash
