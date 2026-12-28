@@ -24,7 +24,7 @@ go build -o sev-snp-measure ./sevsnpmeasure/
 
 Run unit tests:
 ```
-go test ./...
+make test
 ```
 
 Run e2e tests:
@@ -34,8 +34,11 @@ go test --tags=e2e ./e2e --expected-values data.json --ovmf ovmf_img.fd
 
 Run linter:
 ```
-golangci-lint run ./...
+make lint
 ```
+
+The linter configuration (`.golangci.yml`, `mk/lint.mk`) is shared across Veraison projects
+and synced from [veraison/ci](https://github.com/veraison/ci). Do not edit it directly.
 
 # Style
 

@@ -1,6 +1,6 @@
 module github.com/virtee/sev-snp-measure-go
 
-go 1.20
+go 1.26
 
 require (
 	github.com/google/uuid v1.3.1
