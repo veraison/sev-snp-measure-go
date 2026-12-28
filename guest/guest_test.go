@@ -108,23 +108,20 @@ func TestLaunchDigestFromOVMF(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-			require := require.New(t)
-
 			hash, err := hex.DecodeString(tc.ovmfHash)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			ovmfObj, err := ovmf.New(tc.ovmfPath)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			launchDigest, err := LaunchDigestFromOVMF(ovmfObj, 0x1, tc.vcpuCount, hash, tc.vmmType, "")
 			if tc.wantErr {
-				assert.Error(err)
+				assert.Error(t, err)
 			} else {
-				assert.NoError(err)
+				assert.NoError(t, err)
 				expectedHash, err := hex.DecodeString(tc.expectedHash)
-				require.NoError(err)
-				assert.True(bytes.Equal(launchDigest, expectedHash), fmt.Sprintf("expected hash %x, got %x", expectedHash, launchDigest))
+				require.NoError(t, err)
+				assert.True(t, bytes.Equal(launchDigest, expectedHash), fmt.Sprintf("expected hash %x, got %x", expectedHash, launchDigest))
 			}
 		})
 	}
@@ -166,24 +163,21 @@ func TestLaunchDigestFromMetadataWrapper(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-			require := require.New(t)
-
 			data, err := os.ReadFile(tc.apiObjectPath)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			var apiObject ovmf.MetadataWrapper
 			err = json.Unmarshal(data, &apiObject)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			launchDigest, err := LaunchDigestFromMetadataWrapper(apiObject, 0x1, tc.vcpuCount, tc.vmmType, "")
 			if tc.wantErr {
-				assert.Error(err)
+				assert.Error(t, err)
 			} else {
-				assert.NoError(err)
+				assert.NoError(t, err)
 				expectedHash, err := hex.DecodeString(tc.expectedDigest)
-				require.NoError(err)
-				assert.True(bytes.Equal(launchDigest, expectedHash), fmt.Sprintf("expected hash %x, got %x", expectedHash, launchDigest))
+				require.NoError(t, err)
+				assert.True(t, bytes.Equal(launchDigest, expectedHash), fmt.Sprintf("expected hash %x, got %x", expectedHash, launchDigest))
 			}
 		})
 	}
@@ -206,18 +200,15 @@ func TestOVMFHash(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-			require := require.New(t)
-
 			expectedHash, err := hex.DecodeString(tc.ovmfHash)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			ovmfObj, err := ovmf.New(tc.ovmfPath)
-			require.NoError(err)
+			require.NoError(t, err)
 
 			hash, err := OVMFHash(ovmfObj)
-			assert.NoError(err)
-			assert.True(bytes.Equal(expectedHash, hash), fmt.Sprintf("expected hash %x, got %x", expectedHash, hash))
+			assert.NoError(t, err)
+			assert.True(t, bytes.Equal(expectedHash, hash), fmt.Sprintf("expected hash %x, got %x", expectedHash, hash))
 		})
 	}
 }

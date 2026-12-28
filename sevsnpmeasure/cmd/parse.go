@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/spf13/cobra"
 	"github.com/virtee/sev-snp-measure-go/guest"
 	"github.com/virtee/sev-snp-measure-go/ovmf"
-	"github.com/spf13/cobra"
 )
 
 func NewParseCmd() *cobra.Command {
@@ -59,7 +59,7 @@ func parseMetadata(cmd *cobra.Command, args []string) error {
 	if out == "" {
 		fmt.Println(string(data))
 	} else {
-		if err := os.WriteFile(out, data, 0o644); err != nil {
+		if err := os.WriteFile(out, data, 0o644); err != nil { //nolint:gosec // metadata is not sensitive, keep it world-readable
 			return fmt.Errorf("writing to file: %w", err)
 		}
 	}

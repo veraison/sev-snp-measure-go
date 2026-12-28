@@ -28,10 +28,8 @@ func TestLittleEndianBytes(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-
 			output := LittleEndianBytes(tc.input)
-			assert.True(bytes.Equal(tc.output[:], output[:]), fmt.Sprintf("expected %x, got %x", tc.output, output))
+			assert.True(t, bytes.Equal(tc.output[:], output[:]), fmt.Sprintf("expected %x, got %x", tc.output, output))
 		})
 	}
 }

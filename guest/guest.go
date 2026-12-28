@@ -19,12 +19,16 @@ import (
 )
 
 // LaunchDigestFromMetadataWrapper calculates a launch digest from a MetadataWrapper object.
-func LaunchDigestFromMetadataWrapper(wrapper ovmf.MetadataWrapper, guestFeatures uint64, vcpuCount int, vmmtype vmmtypes.VMMType, vcpu_type string) ([]byte, error) {
+func LaunchDigestFromMetadataWrapper(
+	wrapper ovmf.MetadataWrapper, guestFeatures uint64, vcpuCount int, vmmtype vmmtypes.VMMType, vcpu_type string,
+) ([]byte, error) {
 	return launchDigest(wrapper.MetadataItems, wrapper.ResetEIP, guestFeatures, vcpuCount, wrapper.OVMFHash, vmmtype, vcpu_type)
 }
 
 // LaunchDigestFromOVMF calculates a launch digest from an OVMF object and an ovmfHash.
-func LaunchDigestFromOVMF(ovmfObj ovmf.OVMF, guestFeatures uint64, vcpuCount int, ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string) ([]byte, error) {
+func LaunchDigestFromOVMF(
+	ovmfObj ovmf.OVMF, guestFeatures uint64, vcpuCount int, ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string,
+) ([]byte, error) {
 	resetEIP, err := ovmfObj.SevESResetEIP()
 	if err != nil {
 		return nil, fmt.Errorf("getting reset EIP: %w", err)
@@ -33,15 +37,22 @@ func LaunchDigestFromOVMF(ovmfObj ovmf.OVMF, guestFeatures uint64, vcpuCount int
 }
 
 func OVMFHash(ovmfObj ovmf.OVMF) ([]byte, error) {
-	gctx := gctx.New(nil)
-	if err := gctx.UpdateNormalPages(uint64(ovmfObj.GPA()), ovmfObj.Data()); err != nil {
+	gpa := ovmfObj.GPA()
+	if gpa < 0 {
+		return nil, fmt.Errorf("invalid OVMF GPA %d: firmware larger than 4GiB", gpa)
+	}
+	guestCtx := gctx.New(nil)
+	if err := guestCtx.UpdateNormalPages(uint64(gpa), ovmfObj.Data()); err != nil {
 		return nil, fmt.Errorf("updating normal pages: %w", err)
 	}
-	return gctx.LD(), nil
+	return guestCtx.LD(), nil
 }
 
 // launchDigest calculates the launch digest from metadata and ovmfHash for a SNP guest.
-func launchDigest(metadata []ovmf.MetadataSection, resetEIP uint32, guestFeatures uint64, vcpuCount int, ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string) ([]byte, error) {
+func launchDigest(
+	metadata []ovmf.MetadataSection, resetEIP uint32, guestFeatures uint64, vcpuCount int,
+	ovmfHash []byte, vmmtype vmmtypes.VMMType, vcpu_type string,
+) ([]byte, error) {
 	guestCtx := gctx.New(ovmfHash)
 
 	if err := snpUpdateMetadataPages(guestCtx, metadata, vmmtype); err != nil {
@@ -58,6 +69,9 @@ func launchDigest(metadata []ovmf.MetadataSection, resetEIP uint32, guestFeature
 	cpuSig, ok := cpuid.CpuSigs[vcpu_type]
 	if !ok {
 		return nil, fmt.Errorf("failed to find VCPU signature for vcpu_type %q", vcpu_type)
+	}
+	if cpuSig < 0 {
+		return nil, fmt.Errorf("invalid VCPU signature %d for vcpu_type %q", cpuSig, vcpu_type)
 	}
 	vcpuSig := uint64(cpuSig)
 
@@ -79,7 +93,7 @@ func launchDigest(metadata []ovmf.MetadataSection, resetEIP uint32, guestFeature
 	return guestCtx.LD(), nil
 }
 
-func snpUpdateMetadataPages(gctx *gctx.GCTX, metadata []ovmf.MetadataSection, vmmType vmmtypes.VMMType) error {
+func snpUpdateMetadataPages(guestCtx *gctx.GCTX, metadata []ovmf.MetadataSection, vmmType vmmtypes.VMMType) error {
 	for _, desc := range metadata {
 		st, err := desc.SectionType()
 		if err != nil {
@@ -88,25 +102,25 @@ func snpUpdateMetadataPages(gctx *gctx.GCTX, metadata []ovmf.MetadataSection, vm
 		switch st {
 		case ovmf.SNPSECMEM:
 			if vmmType == vmmtypes.GCE {
-				if err := gctx.UpdateUnmeasuredPages(uint64(desc.GPA), int(desc.Size)); err != nil {
+				if err := guestCtx.UpdateUnmeasuredPages(uint64(desc.GPA), int(desc.Size)); err != nil {
 					return fmt.Errorf("updating unmeasured pages: %w", err)
 				}
 			} else {
-				if err := gctx.UpdateZeroPages(uint64(desc.GPA), int(desc.Size)); err != nil {
+				if err := guestCtx.UpdateZeroPages(uint64(desc.GPA), int(desc.Size)); err != nil {
 					return fmt.Errorf("updating zero pages: %w", err)
 				}
 			}
 		case ovmf.SVSM_CAA:
-			if err := gctx.UpdateZeroPages(uint64(desc.GPA), int(desc.Size)); err != nil {
+			if err := guestCtx.UpdateZeroPages(uint64(desc.GPA), int(desc.Size)); err != nil {
 				return fmt.Errorf("updating zero pages: %w", err)
 			}
 		case ovmf.SNPSecrets:
-			if err := gctx.UpdateSecretsPage(uint64(desc.GPA)); err != nil {
+			if err := guestCtx.UpdateSecretsPage(uint64(desc.GPA)); err != nil {
 				return fmt.Errorf("updating secrets page: %w", err)
 			}
 		case ovmf.CPUID:
 			if vmmType != vmmtypes.EC2 {
-				if err := gctx.UpdateCpuidPage(uint64(desc.GPA)); err != nil {
+				if err := guestCtx.UpdateCpuidPage(uint64(desc.GPA)); err != nil {
 					return fmt.Errorf("updating cpuid page: %w", err)
 				}
 			}
@@ -122,7 +136,7 @@ func snpUpdateMetadataPages(gctx *gctx.GCTX, metadata []ovmf.MetadataSection, vm
 				return fmt.Errorf("getting sectionType: %w", err)
 			}
 			if st == ovmf.CPUID {
-				if err := gctx.UpdateCpuidPage(uint64(desc.GPA)); err != nil {
+				if err := guestCtx.UpdateCpuidPage(uint64(desc.GPA)); err != nil {
 					return err
 				}
 			}

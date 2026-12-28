@@ -81,7 +81,7 @@ func (h *MetadataHeader) Verify() error {
 }
 
 type MetadataSection struct {
-	// GPA is the Guest Physical Adress of the page. The GPA becomes part of the launch digest.
+	// GPA is the Guest Physical Address of the page. The GPA becomes part of the launch digest.
 	GPA  uint32
 	Size uint32
 	// SectionTypeInt is the Section Type of the described page. The type becomes part of the launch digest.
@@ -130,12 +130,12 @@ func (m *MetadataSection) UnmarshalJSON(data []byte) error {
 		return errors.New("missing 0x prefix from size")
 	}
 
-	gpaInt, err := strconv.ParseInt(gpa, 16, 0)
+	gpaInt, err := strconv.ParseUint(gpa, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing GPA: %w", err)
 	}
 
-	sizeInt, err := strconv.ParseInt(size, 16, 0)
+	sizeInt, err := strconv.ParseUint(size, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing Size: %w", err)
 	}
@@ -248,7 +248,7 @@ func (m *MetadataWrapper) UnmarshalJSON(data []byte) error {
 	if !found {
 		return errors.New("missing 0x prefix from ResetEIP")
 	}
-	eipInt, err := strconv.ParseInt(eip, 16, 0)
+	eipInt, err := strconv.ParseUint(eip, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing ResetEIP: %w", err)
 	}
@@ -363,9 +363,12 @@ func (o *OVMF) parseFooterTable() error {
 		return fmt.Errorf("invalid footer GUID <%x> expected <%x>", footer.Guid, guidBytesLE)
 	}
 
-	tableSize := footer.Size - uint16(entryHeaderSize)
+	tableSize := int(footer.Size) - entryHeaderSize
+	if tableSize < 0 || tableSize > footerTableStartIdx {
+		return fmt.Errorf("invalid footer table size %d", footer.Size)
+	}
 
-	tableBytes := o.data[footerTableStartIdx-int(tableSize) : footerTableStartIdx]
+	tableBytes := o.data[footerTableStartIdx-tableSize : footerTableStartIdx]
 
 	for len(tableBytes) >= entryHeaderSize {
 		entry, err := NewFooterTableEntry(tableBytes[len(tableBytes)-entryHeaderSize:])
@@ -373,19 +376,19 @@ func (o *OVMF) parseFooterTable() error {
 			return fmt.Errorf("parsing FooterTableEntry 2: %w", err)
 		}
 
-		if entry.Size < uint16(entryHeaderSize) {
+		if int(entry.Size) < entryHeaderSize || int(entry.Size) > len(tableBytes) {
 			return errors.New("invalid entry size")
 		}
 
 		guidLE := LittleEndianBytes(entry.Guid)
-		uuid, err := uuid.FromBytes(guidLE[:])
+		entryGUID, err := uuid.FromBytes(guidLE[:])
 		if err != nil {
 			return fmt.Errorf("parsing GUID: %w", err)
 		}
 
 		entryData := tableBytes[len(tableBytes)-int(entry.Size) : len(tableBytes)-entryHeaderSize]
 
-		o.table[uuid.String()] = entryData
+		o.table[entryGUID.String()] = entryData
 		tableBytes = tableBytes[:len(tableBytes)-int(entry.Size)]
 	}
 
@@ -431,20 +434,20 @@ func (o *OVMF) parseSevMetadata() error {
 	return nil
 }
 
-func LittleEndianBytes(bytes [16]byte) [16]byte {
-	part1 := reverseBytes(bytes[:4])
-	part2 := reverseBytes(bytes[4:6])
-	part3 := reverseBytes(bytes[6:8])
-	part4 := bytes[8:]
+func LittleEndianBytes(guid [16]byte) [16]byte {
+	part1 := reverseBytes(guid[:4])
+	part2 := reverseBytes(guid[4:6])
+	part3 := reverseBytes(guid[6:8])
+	part4 := guid[8:]
 
 	return [16]byte(append(append(append(part1, part2...), part3...), part4...))
 }
 
-func reverseBytes(bytes []byte) []byte {
-	length := len(bytes)
+func reverseBytes(in []byte) []byte {
+	length := len(in)
 	reversed := make([]byte, length)
-	for i := range bytes {
-		reversed[i] = bytes[length-i-1]
+	for i := range in {
+		reversed[i] = in[length-i-1]
 	}
 	return reversed
 }
