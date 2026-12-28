@@ -1,4 +1,4 @@
-module github.com/virtee/sev-snp-measure-go
+module github.com/veraison/sev-snp-measure-go
 
 go 1.26
 

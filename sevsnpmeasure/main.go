@@ -9,7 +9,7 @@ package main
 import (
 	"os"
 
-	"github.com/virtee/sev-snp-measure-go/sevsnpmeasure/cmd"
+	"github.com/veraison/sev-snp-measure-go/sevsnpmeasure/cmd"
 )
 
 func main() {

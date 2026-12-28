@@ -17,7 +17,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/virtee/sev-snp-measure-go/vmmtypes"
+	"github.com/veraison/sev-snp-measure-go/vmmtypes"
 )
 
 const (

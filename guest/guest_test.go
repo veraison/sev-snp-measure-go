@@ -17,9 +17,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/virtee/sev-snp-measure-go/cpuid"
-	"github.com/virtee/sev-snp-measure-go/ovmf"
-	"github.com/virtee/sev-snp-measure-go/vmmtypes"
+	"github.com/veraison/sev-snp-measure-go/cpuid"
+	"github.com/veraison/sev-snp-measure-go/ovmf"
+	"github.com/veraison/sev-snp-measure-go/vmmtypes"
 )
 
 func TestLaunchDigestCPUSignatureHandling(t *testing.T) {

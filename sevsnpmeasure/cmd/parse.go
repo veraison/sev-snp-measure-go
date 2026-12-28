@@ -12,8 +12,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"github.com/virtee/sev-snp-measure-go/guest"
-	"github.com/virtee/sev-snp-measure-go/ovmf"
+	"github.com/veraison/sev-snp-measure-go/guest"
+	"github.com/veraison/sev-snp-measure-go/ovmf"
 )
 
 func NewParseCmd() *cobra.Command {
