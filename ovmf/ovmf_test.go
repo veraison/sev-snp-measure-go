@@ -10,10 +10,45 @@ package ovmf
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestNewFromBytes(t *testing.T) {
+	for _, path := range []string{
+		"../guest/testdata/ovmf_img_1.bin",
+		"../guest/testdata/ovmf_img_2.bin",
+		"../guest/testdata/ovmf_AmdSev_suffix.bin",
+	} {
+		t.Run(path, func(t *testing.T) {
+			fromFile, err := New(path)
+			require.NoError(t, err)
+
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			fromBytes, err := NewFromBytes(data)
+			require.NoError(t, err)
+
+			assert.Equal(t, fromFile, fromBytes)
+		})
+	}
+}
+
+func TestNewFromBytesInvalid(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"empty":     nil,
+		"too small": make([]byte, 16),
+		"no footer": make([]byte, 4096),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewFromBytes(data)
+			assert.Error(t, err)
+		})
+	}
+}
 
 func TestLittleEndianBytes(t *testing.T) {
 	testCases := map[string]struct {
@@ -28,10 +63,8 @@ func TestLittleEndianBytes(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			assert := assert.New(t)
-
 			output := LittleEndianBytes(tc.input)
-			assert.True(bytes.Equal(tc.output[:], output[:]), fmt.Sprintf("expected %x, got %x", tc.output, output))
+			assert.True(t, bytes.Equal(tc.output[:], output[:]), fmt.Sprintf("expected %x, got %x", tc.output, output))
 		})
 	}
 }

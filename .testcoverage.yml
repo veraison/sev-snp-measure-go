@@ -1,0 +1,15 @@
+# coverage.out is generated during make coverage
+profile: coverage.out
+
+exclude:
+  paths:
+    - ^sevsnpmeasure # commandline tooling has no tests
+
+threshold:
+  package: 65.0
+  total: 68.0
+
+override:
+  # CpuSpec was added before its tests
+  - path: ^cpuid$
+    threshold: 20.0

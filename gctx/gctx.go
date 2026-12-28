@@ -14,7 +14,6 @@ SPDX-License-Identifier: Apache-2.0
 package gctx
 
 import (
-	"bytes"
 	"crypto/sha512"
 	"encoding/binary"
 	"errors"
@@ -37,7 +36,7 @@ type GCTX struct {
 
 func New(seed []byte) *GCTX {
 	if seed == nil {
-		seed = bytes.Repeat([]byte{0x00}, LD_SIZE)
+		seed = make([]byte, LD_SIZE)
 	}
 	return &GCTX{
 		ld: seed,
@@ -62,7 +61,9 @@ func (g *GCTX) update(pageType byte, gpa uint64, contents []byte) error {
 	vmpl1Perms := 0
 
 	// SNP spec 8.17.2 Table 67 Layout of the PAGE_INFO structure
-	pageInfo := append(g.ld, contents...)
+	pageInfo := make([]byte, 0, pageInfoLen)
+	pageInfo = append(pageInfo, g.ld...)
+	pageInfo = append(pageInfo, contents...)
 
 	pageInfo = binary.LittleEndian.AppendUint16(pageInfo, uint16(pageInfoLen))
 	pageInfo = append(pageInfo, pageType, byte(isImi), byte(vmpl3Perms), byte(vmpl2Perms), byte(vmpl1Perms), byte(0))
@@ -116,7 +117,7 @@ func (g *GCTX) UpdateZeroPages(gpa uint64, lengthBytes int) error {
 	}
 	offset := 0
 	for offset < lengthBytes {
-		if err := g.update(0x03, gpa+uint64(offset), bytes.Repeat([]byte{0x00}, LD_SIZE)); err != nil {
+		if err := g.update(0x03, gpa+uint64(offset), make([]byte, LD_SIZE)); err != nil {
 			return err
 		}
 		offset += PAGE_SIZE
@@ -132,7 +133,7 @@ func (g *GCTX) UpdateUnmeasuredPages(gpa uint64, lengthBytes int) error {
 
 	offset := 0
 	for offset < lengthBytes {
-		if err := g.update(0x04, gpa+uint64(offset), bytes.Repeat([]byte{0x00}, LD_SIZE)); err != nil {
+		if err := g.update(0x04, gpa+uint64(offset), make([]byte, LD_SIZE)); err != nil {
 			return fmt.Errorf("updating guest context: %w", err)
 		}
 		offset += PAGE_SIZE
@@ -142,10 +143,10 @@ func (g *GCTX) UpdateUnmeasuredPages(gpa uint64, lengthBytes int) error {
 
 // UpdateSecretsPage extends the current launch digest with the hash of a page containing only zeros. Pagetype is set to 0x05.
 func (g *GCTX) UpdateSecretsPage(gpa uint64) error {
-	return g.update(0x05, gpa, bytes.Repeat([]byte{0x00}, LD_SIZE))
+	return g.update(0x05, gpa, make([]byte, LD_SIZE))
 }
 
 // UpdateSecretsPage extends the current launch digest with the hash of a page containing only zeros. Pagetype is set to 0x06.
 func (g *GCTX) UpdateCpuidPage(gpa uint64) error {
-	return g.update(0x06, gpa, bytes.Repeat([]byte{0x00}, LD_SIZE))
+	return g.update(0x06, gpa, make([]byte, LD_SIZE))
 }

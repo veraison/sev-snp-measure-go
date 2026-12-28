@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -37,6 +36,14 @@ const (
 	SEV_ES_RESET_BLOCK_GUID = "00f771de-1a7e-4fcb-890e-68c77e2fb44e"
 	OVMF_SEV_META_DATA_GUID = "dc886566-984a-4798-a75e-5585a7bf67cc"
 )
+
+func GuidFromStr(s string) ([16]byte, error) {
+	u, err := uuid.Parse(s)
+	if err != nil {
+		return [16]byte{}, err
+	}
+	return LittleEndianBytes([16]byte(u)), nil
+}
 
 type FooterTableEntry struct {
 	Size uint16
@@ -81,7 +88,7 @@ func (h *MetadataHeader) Verify() error {
 }
 
 type MetadataSection struct {
-	// GPA is the Guest Physical Adress of the page. The GPA becomes part of the launch digest.
+	// GPA is the Guest Physical Address of the page. The GPA becomes part of the launch digest.
 	GPA  uint32
 	Size uint32
 	// SectionTypeInt is the Section Type of the described page. The type becomes part of the launch digest.
@@ -130,12 +137,12 @@ func (m *MetadataSection) UnmarshalJSON(data []byte) error {
 		return errors.New("missing 0x prefix from size")
 	}
 
-	gpaInt, err := strconv.ParseInt(gpa, 16, 0)
+	gpaInt, err := strconv.ParseUint(gpa, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing GPA: %w", err)
 	}
 
-	sizeInt, err := strconv.ParseInt(size, 16, 0)
+	sizeInt, err := strconv.ParseUint(size, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing Size: %w", err)
 	}
@@ -175,9 +182,10 @@ type OVMF struct {
 // MetadataWrapper replaces the OVMF binary when using an OVMF hash.
 // It contains the metadata items and the reset EIP that have been parsed from the binary before.
 type MetadataWrapper struct {
-	MetadataItems []MetadataSection
-	ResetEIP      uint32
-	OVMFHash      []byte
+	MetadataItems     []MetadataSection
+	ResetEIP          uint32
+	OVMFHash          []byte
+	SevHashesTableGPA uint32
 }
 
 func NewMetadataWrapper(ovmf OVMF, ovmfHash []byte) (*MetadataWrapper, error) {
@@ -186,19 +194,27 @@ func NewMetadataWrapper(ovmf OVMF, ovmfHash []byte) (*MetadataWrapper, error) {
 		return nil, fmt.Errorf("getting reset EIP: %w", err)
 	}
 
+	hashTableGPA, err := ovmf.SevHashesTableGPA()
+	if err != nil {
+		// Non-fatal: older OVMF may not have this
+		hashTableGPA = 0
+	}
+
 	return &MetadataWrapper{
-		MetadataItems: ovmf.MetadataItems(),
-		ResetEIP:      resetEIP,
-		OVMFHash:      ovmfHash,
+		MetadataItems:     ovmf.MetadataItems(),
+		ResetEIP:          resetEIP,
+		OVMFHash:          ovmfHash,
+		SevHashesTableGPA: hashTableGPA,
 	}, nil
 }
 
 // MarshalJSON is a custom marshaller for MetadataSection. It converts the GPA and Size to hex strings.
 func (m *MetadataWrapper) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]interface{}{
-		"MetadataItems": m.MetadataItems,
-		"ResetEIP":      fmt.Sprintf("0x%x", m.ResetEIP),
-		"OVMFHash":      hex.EncodeToString(m.OVMFHash),
+		"MetadataItems":     m.MetadataItems,
+		"ResetEIP":          fmt.Sprintf("0x%x", m.ResetEIP),
+		"OVMFHash":          hex.EncodeToString(m.OVMFHash),
+		"SevHashesTableGPA": fmt.Sprintf("0x%x", m.SevHashesTableGPA),
 	})
 }
 
@@ -248,12 +264,30 @@ func (m *MetadataWrapper) UnmarshalJSON(data []byte) error {
 	if !found {
 		return errors.New("missing 0x prefix from ResetEIP")
 	}
-	eipInt, err := strconv.ParseInt(eip, 16, 0)
+	eipInt, err := strconv.ParseUint(eip, 16, 32)
 	if err != nil {
 		return fmt.Errorf("parsing ResetEIP: %w", err)
 	}
 
 	m.ResetEIP = uint32(eipInt)
+	m.SevHashesTableGPA = 0
+
+	// SevHashesTableGPA is optional for backward compatibility
+	if sevHashesGPARaw, ok := tmp["SevHashesTableGPA"]; ok {
+		var sevHashesGPAStr string
+		if err := json.Unmarshal(sevHashesGPARaw, &sevHashesGPAStr); err != nil {
+			return err
+		}
+		sevHashesGPAStr, found = strings.CutPrefix(sevHashesGPAStr, "0x")
+		if !found {
+			return errors.New("missing 0x prefix from SevHashesTableGPA")
+		}
+		sevHashesGPAInt, err := strconv.ParseUint(sevHashesGPAStr, 16, 32)
+		if err != nil {
+			return fmt.Errorf("parsing SevHashesTableGPA: %w", err)
+		}
+		m.SevHashesTableGPA = uint32(sevHashesGPAInt)
+	}
 
 	return nil
 }
@@ -272,41 +306,29 @@ func NewFromAPIObject(apiObject MetadataWrapper) (OVMF, error) {
 	return ovmf, nil
 }
 
-func New(filename string) (ovmf OVMF, retErr error) {
-	ovmf = OVMF{}
-
-	file, err := os.Open(filename)
+// New reads the OVMF image at filename and parses it.
+func New(filename string) (OVMF, error) {
+	data, err := os.ReadFile(filename)
 	if err != nil {
-		retErr = err
-		return
+		return OVMF{}, err
 	}
-	defer func() {
-		if err := file.Close(); err != nil && retErr == nil {
-			retErr = err
-		}
-	}()
+	return NewFromBytes(data)
+}
 
-	data, err := io.ReadAll(file)
-	if err != nil {
-		retErr = err
-		return
+// NewFromBytes parses an OVMF image held in memory.
+// The OVMF object references data, so it must not be modified afterwards.
+func NewFromBytes(data []byte) (OVMF, error) {
+	ovmf := OVMF{data: data}
+
+	if err := ovmf.parseFooterTable(); err != nil {
+		return OVMF{}, fmt.Errorf("parsing footer table: %w", err)
 	}
 
-	ovmf.data = data
-
-	err = ovmf.parseFooterTable()
-	if err != nil {
-		retErr = fmt.Errorf("parsing footer table: %w", err)
-		return
+	if err := ovmf.parseSevMetadata(); err != nil {
+		return OVMF{}, fmt.Errorf("parsing SEV metadata: %w", err)
 	}
 
-	err = ovmf.parseSevMetadata()
-	if err != nil {
-		retErr = fmt.Errorf("parsing SEV metadata: %w", err)
-		return
-	}
-
-	return
+	return ovmf, nil
 }
 
 func (o *OVMF) Data() []byte {
@@ -339,12 +361,26 @@ func (o *OVMF) SevESResetEIP() (uint32, error) {
 	return binary.LittleEndian.Uint32(item[:4]), nil
 }
 
+func (o *OVMF) SevHashesTableGPA() (uint32, error) {
+	item, err := o.TableItem(SEV_HASH_TABLE_RV_GUID)
+	if err != nil {
+		return 0, err
+	}
+	if len(item) < 4 {
+		return 0, fmt.Errorf("invalid SEV_HASH_TABLE_RV_GUID item size %d, expected 4", len(item))
+	}
+	return binary.LittleEndian.Uint32(item[:4]), nil
+}
+
 func (o *OVMF) parseFooterTable() error {
 	o.table = make(map[string][]byte)
 	size := len(o.data)
 	entryHeaderSize := binary.Size(FooterTableEntry{})
 
 	footerTableStartIdx := size - 32 - entryHeaderSize
+	if footerTableStartIdx < 0 {
+		return fmt.Errorf("OVMF image of %d bytes is too small", size)
+	}
 	footerRaw := o.data[footerTableStartIdx:]
 
 	footer, err := NewFooterTableEntry(footerRaw)
@@ -352,20 +388,21 @@ func (o *OVMF) parseFooterTable() error {
 		return fmt.Errorf("parsing FooterTableEntry: %w", err)
 	}
 
-	expectedFooterGUID, err := uuid.Parse(OVMF_TABLE_FOOTER_GUID)
+	guidBytesLE, err := GuidFromStr(OVMF_TABLE_FOOTER_GUID)
 	if err != nil {
 		return err
 	}
-
-	guidBytesLE := LittleEndianBytes(expectedFooterGUID)
 
 	if !bytes.Equal(footer.Guid[:], guidBytesLE[:]) {
 		return fmt.Errorf("invalid footer GUID <%x> expected <%x>", footer.Guid, guidBytesLE)
 	}
 
-	tableSize := footer.Size - uint16(entryHeaderSize)
+	tableSize := int(footer.Size) - entryHeaderSize
+	if tableSize < 0 || tableSize > footerTableStartIdx {
+		return fmt.Errorf("invalid footer table size %d", footer.Size)
+	}
 
-	tableBytes := o.data[footerTableStartIdx-int(tableSize) : footerTableStartIdx]
+	tableBytes := o.data[footerTableStartIdx-tableSize : footerTableStartIdx]
 
 	for len(tableBytes) >= entryHeaderSize {
 		entry, err := NewFooterTableEntry(tableBytes[len(tableBytes)-entryHeaderSize:])
@@ -373,19 +410,19 @@ func (o *OVMF) parseFooterTable() error {
 			return fmt.Errorf("parsing FooterTableEntry 2: %w", err)
 		}
 
-		if entry.Size < uint16(entryHeaderSize) {
+		if int(entry.Size) < entryHeaderSize || int(entry.Size) > len(tableBytes) {
 			return errors.New("invalid entry size")
 		}
 
 		guidLE := LittleEndianBytes(entry.Guid)
-		uuid, err := uuid.FromBytes(guidLE[:])
+		entryGUID, err := uuid.FromBytes(guidLE[:])
 		if err != nil {
 			return fmt.Errorf("parsing GUID: %w", err)
 		}
 
 		entryData := tableBytes[len(tableBytes)-int(entry.Size) : len(tableBytes)-entryHeaderSize]
 
-		o.table[uuid.String()] = entryData
+		o.table[entryGUID.String()] = entryData
 		tableBytes = tableBytes[:len(tableBytes)-int(entry.Size)]
 	}
 
@@ -431,20 +468,20 @@ func (o *OVMF) parseSevMetadata() error {
 	return nil
 }
 
-func LittleEndianBytes(bytes [16]byte) [16]byte {
-	part1 := reverseBytes(bytes[:4])
-	part2 := reverseBytes(bytes[4:6])
-	part3 := reverseBytes(bytes[6:8])
-	part4 := bytes[8:]
+func LittleEndianBytes(guid [16]byte) [16]byte {
+	part1 := reverseBytes(guid[:4])
+	part2 := reverseBytes(guid[4:6])
+	part3 := reverseBytes(guid[6:8])
+	part4 := guid[8:]
 
 	return [16]byte(append(append(append(part1, part2...), part3...), part4...))
 }
 
-func reverseBytes(bytes []byte) []byte {
-	length := len(bytes)
+func reverseBytes(in []byte) []byte {
+	length := len(in)
 	reversed := make([]byte, length)
-	for i := range bytes {
-		reversed[i] = bytes[length-i-1]
+	for i := range in {
+		reversed[i] = in[length-i-1]
 	}
 	return reversed
 }

@@ -17,7 +17,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/virtee/sev-snp-measure-go/vmmtypes"
+	"github.com/veraison/sev-snp-measure-go/vmmtypes"
 )
 
 const (
@@ -167,7 +167,7 @@ func BuildSaveArea(eip uint32, guestFeatures uint64, vcpuSig uint64, vmmType vmm
 		}
 		ssFlags = 0x92
 		trFlags = 0x83
-		rdx = 0
+		rdx = 0x600
 		mxcsr = 0
 		fcw = 0
 	case vmmtypes.GCE:
@@ -181,6 +181,8 @@ func BuildSaveArea(eip uint32, guestFeatures uint64, vcpuSig uint64, vmmType vmm
 	default:
 		return SevEsSaveArea{}, errors.New("unknown VMM type")
 	}
+	// SevFeatures documentation:
+	// https://github.com/virtee/sev-snp-measure/pull/32/files#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5R125.
 	return SevEsSaveArea{
 		Es:          VmcbSeg{0, 0x93, 0xffff, 0},
 		Cs:          VmcbSeg{0xf000, csFlags, 0xffff, uint64(eip & 0xffff0000)},
@@ -201,7 +203,7 @@ func BuildSaveArea(eip uint32, guestFeatures uint64, vcpuSig uint64, vmmType vmm
 		Rip:         uint64(eip & 0xffff),
 		GPat:        gpat,
 		Rdx:         rdx,
-		SevFeatures: guestFeatures, // Documentation: https://github.com/virtee/sev-snp-measure/pull/32/files#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5R125.
+		SevFeatures: guestFeatures, // See documentation link above.
 		Xcr0:        0x1,
 		Mxcsr:       mxcsr,
 		X87Fcw:      fcw,
