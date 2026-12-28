@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -307,41 +306,29 @@ func NewFromAPIObject(apiObject MetadataWrapper) (OVMF, error) {
 	return ovmf, nil
 }
 
-func New(filename string) (ovmf OVMF, retErr error) {
-	ovmf = OVMF{}
-
-	file, err := os.Open(filename)
+// New reads the OVMF image at filename and parses it.
+func New(filename string) (OVMF, error) {
+	data, err := os.ReadFile(filename)
 	if err != nil {
-		retErr = err
-		return
+		return OVMF{}, err
 	}
-	defer func() {
-		if err := file.Close(); err != nil && retErr == nil {
-			retErr = err
-		}
-	}()
+	return NewFromBytes(data)
+}
 
-	data, err := io.ReadAll(file)
-	if err != nil {
-		retErr = err
-		return
+// NewFromBytes parses an OVMF image held in memory.
+// The OVMF object references data, so it must not be modified afterwards.
+func NewFromBytes(data []byte) (OVMF, error) {
+	ovmf := OVMF{data: data}
+
+	if err := ovmf.parseFooterTable(); err != nil {
+		return OVMF{}, fmt.Errorf("parsing footer table: %w", err)
 	}
 
-	ovmf.data = data
-
-	err = ovmf.parseFooterTable()
-	if err != nil {
-		retErr = fmt.Errorf("parsing footer table: %w", err)
-		return
+	if err := ovmf.parseSevMetadata(); err != nil {
+		return OVMF{}, fmt.Errorf("parsing SEV metadata: %w", err)
 	}
 
-	err = ovmf.parseSevMetadata()
-	if err != nil {
-		retErr = fmt.Errorf("parsing SEV metadata: %w", err)
-		return
-	}
-
-	return
+	return ovmf, nil
 }
 
 func (o *OVMF) Data() []byte {
@@ -391,6 +378,9 @@ func (o *OVMF) parseFooterTable() error {
 	entryHeaderSize := binary.Size(FooterTableEntry{})
 
 	footerTableStartIdx := size - 32 - entryHeaderSize
+	if footerTableStartIdx < 0 {
+		return fmt.Errorf("OVMF image of %d bytes is too small", size)
+	}
 	footerRaw := o.data[footerTableStartIdx:]
 
 	footer, err := NewFooterTableEntry(footerRaw)
